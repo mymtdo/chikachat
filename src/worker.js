@@ -4,6 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const GENRES = ["왕도", "전파", "악곡파", "각코이", "라우드", "야미", "본토"];
 const MAX_LEN = 500;
+const REASONS = ["욕설·비방", "음란·성희롱", "개인정보 요구·노출", "사생 정보 공유", "광고·양도·거래 유도", "기타"];
 const BAN_AT = 5;                 // 서로 다른 사람 5명에게 신고당하면 입장 금지
 const RELAX = [3000, 6000, 10000]; // 매칭 기준을 낮추는 시점(ms)
 const IP_BAN_MS = 7 * 24 * 60 * 60 * 1000; // IP 차단은 7일 (공용 와이파이·통신사 IP 공유 고려), 기기 차단은 영구
@@ -51,26 +52,32 @@ export class Lobby extends DurableObject {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS blocks (a TEXT, b TEXT, PRIMARY KEY (a, b));
       CREATE TABLE IF NOT EXISTS reports (
-        target_cid TEXT, target_ip TEXT, reporter_ip TEXT, reason TEXT, at INTEGER,
+        target_cid TEXT, target_ip TEXT, reporter_ip TEXT, at INTEGER,
         PRIMARY KEY (target_cid, reporter_ip)
       );
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE INDEX IF NOT EXISTS reports_ip ON reports (target_ip);
       CREATE TABLE IF NOT EXISTS bans (key TEXT PRIMARY KEY, at INTEGER);
     `);
+    // IP 변환용 비밀값: 처음 한 번 무작위로 만들어 서버 저장소에만 보관 (코드에 없음)
+    const row = this.sql.exec("SELECT value FROM meta WHERE key = 'salt'").toArray()[0];
+    if (row) this.salt = row.value;
+    else {
+      this.salt = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      this.sql.exec("INSERT INTO meta (key, value) VALUES ('salt', ?)", this.salt);
+    }
     // 클라이언트의 연결 유지용 ping에는 DO를 깨우지 않고 바로 응답
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   // ---------- 연결 ----------
   async fetch(req) {
-    const url = new URL(req.url);
-    const cid = clean(url.searchParams.get("cid"), 64) || crypto.randomUUID();
-    const iph = await sha("chikatalk:" + (req.headers.get("CF-Connecting-IP") || "local"));
+    const iph = await sha(this.salt + ":" + (req.headers.get("CF-Connecting-IP") || "local"));
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    if (this.isBanned(cid, iph)) {
+    if (this.isBanned("", iph)) {
       server.accept();
       server.send(JSON.stringify({ t: "banned" }));
       server.close(4003, "banned");
@@ -80,7 +87,7 @@ export class Lobby extends DurableObject {
     const id = crypto.randomUUID();
     this.ctx.acceptWebSocket(server, [id]);
     const u = {
-      id, cid, iph,
+      id, cid: id, iph, authed: false,
       nick: "익명의 오타쿠" + Math.floor(1000 + Math.random() * 9000),
       genres: [], state: "idle", partner: null, since: 0, sent: [],
     };
@@ -100,6 +107,17 @@ export class Lobby extends DurableObject {
       const u = ws.deserializeAttachment();
 
       switch (d.t) {
+        case "auth": {
+          if (u.authed) return;
+          u.cid = clean(d.cid, 64) || u.id;
+          u.authed = true;
+          ws.serializeAttachment(u);
+          if (this.isBanned(u.cid, u.iph)) {
+            this.send(ws, { t: "banned" });
+            ws.close(4003, "banned");
+          }
+          break;
+        }
         case "find": {
           this.detach(ws, u);
           u.genres = Array.isArray(d.genres) ? [...new Set(d.genres.filter((g) => GENRES.includes(g)))] : [];
@@ -139,7 +157,7 @@ export class Lobby extends DurableObject {
         }
         case "report": {
           const peer = this.peer(u.partner);
-          if (peer) this.report(u, peer, clean(d.reason, 40));
+          if (peer) this.report(u, peer, REASONS.includes(d.reason) ? d.reason : "기타");
           this.detach(ws, u);
           break;
         }
@@ -243,19 +261,19 @@ export class Lobby extends DurableObject {
     this.block(u, p);
     // 같은 사람(IP 기준)이 여러 번 신고해도 1회로 센다
     this.sql.exec(
-      "INSERT OR IGNORE INTO reports (target_cid, target_ip, reporter_ip, reason, at) VALUES (?, ?, ?, ?, ?)",
-      p.cid, p.iph, u.iph, reason, Date.now()
+      "INSERT OR IGNORE INTO reports (target_cid, target_ip, reporter_ip, at) VALUES (?, ?, ?, ?)",
+      p.cid, p.iph, u.iph, Date.now()
     );
     const count = (col, val) =>
       this.sql.exec(`SELECT COUNT(DISTINCT reporter_ip) AS n FROM reports WHERE ${col} = ?`, val).one().n;
     const n = Math.max(count("target_cid", p.cid), count("target_ip", p.iph));
-    console.log(`[신고] 대상=${p.cid} 사유=${reason} 누적=${n}`);
+    console.log(`[신고] ${reason || "사유 없음"}`);   // 로그에는 사유만 남긴다
 
     if (n >= BAN_AT) {
       const now = Date.now();
       this.sql.exec("INSERT OR IGNORE INTO bans (key, at) VALUES (?, ?)", "c:" + p.cid, now);
       this.sql.exec("INSERT OR REPLACE INTO bans (key, at) VALUES (?, ?)", "i:" + p.iph, now);
-      console.log(`[입장 금지] ${p.cid}`);
+
       // 같은 사람이 열어 둔 다른 창까지 모두 내보낸다
       for (const ws of this.sockets()) {
         const x = ws.deserializeAttachment();

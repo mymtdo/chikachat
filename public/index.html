@@ -254,9 +254,10 @@ const pending = new Map();   // 보낸 메시지 id → 말풍선
 
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws?cid=${encodeURIComponent(cid)}`);
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
   ws.onopen = () => {
     retry = 0;
+    ws.send(JSON.stringify({ t: "auth", cid }));
     clearInterval(pingTimer);
     pingTimer = setInterval(() => ws.readyState === 1 && ws.send("ping"), 30000);
     if (state === "waiting") find();          // 대기 중에 끊겼다 돌아오면 다시 줄 서기
