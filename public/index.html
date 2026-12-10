@@ -26,7 +26,7 @@
     --inset:16px;              /* 카드 가장자리 → 글자 */
   }
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-  html,body{height:100%}
+  html,body{height:100%;overflow:hidden;overscroll-behavior:none}
   body{
     font:var(--body);letter-spacing:var(--body-ls);
     background:var(--bg);color:var(--text);
@@ -35,7 +35,8 @@
   button,input{font:inherit;letter-spacing:inherit;color:inherit;border:0;background:none}
   button{cursor:pointer}
   :focus-visible{outline:2px solid var(--tint);outline-offset:2px}
-  .app{max-width:520px;margin:0 auto;height:100dvh;display:flex;flex-direction:column}
+  /* 화면에 고정: 키보드가 올라와도 페이지 전체가 밀리지 않게 */
+  .app{position:fixed;top:0;left:0;right:0;max-width:520px;margin:0 auto;height:100dvh;display:flex;flex-direction:column}
   .t-foot{font:var(--foot);letter-spacing:var(--foot-ls)}
 
   /* ---------- 시작 화면 ---------- */
@@ -54,7 +55,7 @@
   .row span{flex:1}
   .check{width:20px;height:20px;color:var(--tint);opacity:0;flex:none}
   .row[aria-pressed="true"] .check{opacity:1}
-  .foot{font:var(--foot);letter-spacing:var(--foot-ls);color:var(--sub);padding:7px var(--inset) 0}
+  .foot{font:var(--foot);letter-spacing:var(--body-ls);color:var(--sub);padding:7px var(--inset) 0;text-wrap:pretty}
   .go{display:block;width:100%;margin-top:28px;background:var(--tint);color:#fff;font-weight:600;padding:14px;border-radius:12px}
   .go:active{opacity:.75}
   .rules{margin-top:32px}
@@ -116,6 +117,10 @@
   .wait b{display:block;font-weight:600}
   .wait p{margin-top:4px;font:var(--sub-t);letter-spacing:var(--sub-ls);color:var(--sub)}
 
+  /* 위로 올려 볼 때 뜨는 '최근 메시지로' 버튼 */
+  #bottom{position:relative}
+  .jump{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:4px;height:32px;padding:0 14px;border-radius:999px;background:rgba(255,255,255,.96);box-shadow:0 1px 2px rgba(0,0,0,.08),0 4px 14px rgba(0,0,0,.12);font:var(--foot);letter-spacing:var(--foot-ls);color:var(--text2);white-space:nowrap;z-index:1}
+  .jump.new{background:var(--tint);color:#fff}
   .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 16px 0;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;font:var(--sub-t);letter-spacing:var(--sub-ls);color:var(--tint)}
@@ -153,7 +158,7 @@
 
     <div class="sec">좋아하는 장르</div>
     <div class="list" id="genres"></div>
-    <div class="foot">여러 개 고를 수 있어요. 취향이 가장 비슷한 사람부터 연결되고, 안 고르면 아무나와 연결돼요.</div>
+    <div class="foot">여러 개 고를 수 있고, 취향이 비슷한 사람부터 연결돼요.<br>안 고르면 아무나와 연결돼요.</div>
 
     <button class="go" id="go">채팅 시작하기</button>
 
@@ -198,6 +203,7 @@
     <div class="log" id="log" style="display:none" aria-live="polite"></div>
 
     <div id="bottom" style="display:none">
+      <button class="jump" id="jump" type="button"></button>
       <div class="chips" id="chips"></div>
       <form class="inbar" id="form">
         <div class="field">
@@ -309,12 +315,20 @@ function endChat(html) {
 let dots;
 function resetLog() {
   $("log").innerHTML = "";
+  stuck = true;
+  showJump(false);
   dots = document.createElement("div");
   dots.className = "dots";
   dots.innerHTML = "<i></i><i></i><i></i>";
   $("log").appendChild(dots);
 }
-function add(el) { $("log").insertBefore(el, dots); scroll(); }
+// 맨 아래를 보고 있을 때만 새 메시지를 따라 내려간다. 위로 올려 보고 있으면 자리를 지키고 버튼을 띄운다.
+let stuck = true;
+function add(el, force) {
+  const follow = force || stuck;
+  $("log").insertBefore(el, dots);
+  if (follow) scroll(); else showJump(true, true);
+}
 function sys(html) {
   const d = document.createElement("div");
   d.className = "sys";
@@ -328,7 +342,7 @@ function bubble(text, mine) {
   const d = document.createElement("div");
   d.className = `m ${cls} tail`;
   d.textContent = text;
-  add(d);
+  add(d, mine);   // 내가 보낸 건 항상 맨 아래로
   return d;
 }
 function failBubble(el, why) {
@@ -341,9 +355,32 @@ function failBubble(el, why) {
     net: "전송 안 됨 · 연결이 불안정해요",
   }[why] || "전송 안 됨";
   el.after(n);
-  scroll();
+  if (stuck) scroll();
 }
-function scroll() { const l = $("log"); l.scrollTop = l.scrollHeight; }
+function scroll() {
+  const l = $("log");
+  l.scrollTop = l.scrollHeight;
+  stuck = true;
+  showJump(false);
+}
+// fresh: 새 메시지가 도착함 → '새 메시지'. 아니면 그냥 올려 보는 중 → '최근 메시지로'
+function showJump(on, fresh) {
+  const j = $("jump");
+  if (!on) { j.style.display = "none"; j.classList.remove("new"); return; }
+  if (fresh) j.classList.add("new");
+  j.textContent = j.classList.contains("new") ? "↓ 새 메시지" : "↓ 최근 메시지로";
+  j.style.display = "flex";
+}
+$("jump").onclick = () => {
+  const l = $("log");
+  l.scrollTo({ top: l.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+};
+$("log").addEventListener("scroll", () => {
+  const l = $("log");
+  stuck = l.scrollHeight - l.scrollTop - l.clientHeight < 60;
+  if (stuck) showJump(false);
+  else if (l.scrollHeight - l.scrollTop - l.clientHeight > 200) showJump(true);
+}, { passive: true });
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ---------- 흐름 ----------
@@ -491,7 +528,7 @@ const handlers = {
   typing: (d) => {
     if (!dots || state !== "chatting") return;
     dots.style.display = d.on ? "flex" : "none";
-    if (d.on) scroll();
+    if (d.on && stuck) scroll();
   },
 
   partner_left: () => state === "chatting" && endChat("상대방이 나갔어요. 오른쪽 위 <b>다음</b>을 눌러 새로 찾아보세요."),
@@ -516,14 +553,18 @@ setInterval(() => {
   if (sec >= 20) $("waitSub").textContent = `${sec}초째 찾는 중이에요. 지금 접속한 사람이 적어요.`;
 }, 1000);
 
-// iOS 사파리: 키보드가 올라와도 상단바·입력창이 화면 안에 있게
+// 키보드가 올라와도 상단바·입력창이 화면 안에 있게:
+// 실제로 보이는 영역(visualViewport)의 높이와 위치에 앱을 그대로 맞춘다
+// (iOS 사파리는 입력창을 누르면 페이지를 위로 밀어 올리므로 그만큼 따라 내려온다)
 if (window.visualViewport) {
+  const app = document.querySelector(".app");
   const fit = () => {
-    document.querySelector(".app").style.height = visualViewport.height + "px";
-    window.scrollTo(0, 0);
-    if (state === "chatting") scroll();
+    app.style.height = visualViewport.height + "px";
+    app.style.transform = visualViewport.offsetTop ? `translateY(${visualViewport.offsetTop}px)` : "";
+    if (state === "chatting" && stuck) scroll();
   };
   visualViewport.addEventListener("resize", fit);
+  visualViewport.addEventListener("scroll", fit);
   fit();
 }
 
