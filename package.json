@@ -1,0 +1,13 @@
+{
+  "name": "chikatalk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "치카톡 - 지하아이돌 오타쿠 랜덤 채팅 (Cloudflare Workers)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

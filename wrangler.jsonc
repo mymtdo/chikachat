@@ -1,0 +1,12 @@
+{
+  // 치카톡 — 페이지(public/)와 채팅 서버(src/worker.js)를 워커 하나로 배포
+  "name": "chikatalk",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "durable_objects": {
+    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }],
+  "observability": { "enabled": true }
+}
