@@ -133,7 +133,7 @@ export class Lobby extends DurableObject {
           if (typeof d.text !== "string") return ack(false, "bad");
           const text = clean(d.text, MAX_LEN);
           if (!text) return ack(false, "bad");
-          const peer = this.peer(u.partner);
+          const peer = this.peer(u);
           if (!peer) return ack(false, "gone");
           const now = Date.now();
           u.sent = u.sent.filter((x) => now - x < 3000);
@@ -145,18 +145,18 @@ export class Lobby extends DurableObject {
           break;
         }
         case "typing": {
-          const peer = this.peer(u.partner);
+          const peer = this.peer(u);
           if (peer) this.send(peer, { t: "typing", on: !!d.on });
           break;
         }
         case "leave": {
-          const peer = this.peer(u.partner);
+          const peer = this.peer(u);
           if (d.block && peer) this.block(u, peer.deserializeAttachment());
           this.detach(ws, u);
           break;
         }
         case "report": {
-          const peer = this.peer(u.partner);
+          const peer = this.peer(u);
           if (peer) this.report(u, peer, REASONS.includes(d.reason) ? d.reason : "기타");
           this.detach(ws, u);
           break;
@@ -226,7 +226,7 @@ export class Lobby extends DurableObject {
   }
 
   detach(ws, u) {
-    const peer = this.peer(u.partner);
+    const peer = this.peer(u);
     if (peer) {
       const p = peer.deserializeAttachment();
       p.partner = null;
@@ -290,10 +290,12 @@ export class Lobby extends DurableObject {
   sockets(except) {
     return this.ctx.getWebSockets().filter((ws) => ws !== except && ws.readyState === 1);
   }
-  peer(id) {
-    if (!id) return null;
-    const ws = this.ctx.getWebSockets(id)[0];
-    return ws && ws.readyState === 1 ? ws : null;
+  // 지금 대화 중인 상대. 서로를 가리킬 때만 인정 (상대가 이미 다른 사람과 연결됐으면 무시)
+  peer(u) {
+    if (!u.partner) return null;
+    const ws = this.ctx.getWebSockets(u.partner)[0];
+    if (!ws || ws.readyState !== 1) return null;
+    try { return ws.deserializeAttachment().partner === u.id ? ws : null; } catch (e) { return null; }
   }
   send(ws, obj) {
     try { ws.send(JSON.stringify(obj)); } catch (e) {}

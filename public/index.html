@@ -58,8 +58,9 @@
   .go{display:block;width:100%;margin-top:28px;background:var(--tint);color:#fff;font-weight:600;padding:14px;border-radius:12px}
   .go:active{opacity:.75}
   .rules{margin-top:32px}
-  .rules ul{list-style:none;padding:11px var(--inset);font:var(--sub-t);letter-spacing:var(--sub-ls);color:var(--text2)}
+  .rules ul{list-style:none;padding:11px var(--inset);font:var(--sub-t);letter-spacing:var(--body-ls);color:var(--text2)}
   .rules li + li{margin-top:6px}
+  .copy{margin-top:32px;padding:0 var(--inset);font:var(--cap);letter-spacing:var(--cap-ls);color:var(--sub);text-align:center}
 
   /* 입장 금지 화면 */
   .banned{flex:1;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 32px;gap:6px}
@@ -166,6 +167,8 @@
         <li>대화 내용은 저장되지 않아요.</li>
       </ul>
     </div>
+
+    <footer class="copy">© 2026 1221. All rights reserved.</footer>
   </section>
 
   <!-- 입장 금지 -->
@@ -447,6 +450,8 @@ const handlers = {
   waiting: () => {},
 
   matched: (p) => {
+    // 대기를 그만둔 직후에 도착한 연결이면 바로 나간다 (서버 쪽 상대에게도 알림)
+    if (state !== "waiting") { send({ t: "leave" }); return; }
     state = "chatting";
     $("chat").classList.add("chatting");
     $("wait").style.display = "none";
@@ -489,7 +494,7 @@ const handlers = {
     if (d.on) scroll();
   },
 
-  partner_left: () => endChat("상대방이 나갔어요. 오른쪽 위 <b>다음</b>을 눌러 새로 찾아보세요."),
+  partner_left: () => state === "chatting" && endChat("상대방이 나갔어요. 오른쪽 위 <b>다음</b>을 눌러 새로 찾아보세요."),
 
   banned: () => {
     state = "banned";
